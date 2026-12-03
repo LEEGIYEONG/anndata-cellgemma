@@ -82,7 +82,20 @@ All figures below are generated reproducibly from the package via `python script
 | `Adamson2016` (K562 Perturb-seq) | `5,768 × 35,635` (raw) | `k562` | 0.891 | 0.903 | 3-fold CV Pearson $\Delta$: `0.366 → 0.529` (97.5% sign acc.) |
 | `Datlinger2017` (Jurkat CROP-seq) | `5,905 × 36,722` (raw) | `jurkat` (HF) | 0.787 | 0.804 | 6 replicates × 2 bootstraps → `(6, 18,238)` in 3.5s |
 
-> **Transparency Note:** Offline benchmark tests validate preprocessing, decoder reconstruction, calibration, and pathway scoring using `DryRunBackend` / oracle residual tokens rather than live 8B Stage 1 GPU inference.
+> **Note:** The table above validates preprocessing, decoder reconstruction, calibration, and pathway scoring using `DryRunBackend` / oracle residual tokens. Live 8B GPU results are reported in Section 3 below.
+
+### 3. Live 8B Stage 1 (`google/cellgemma-e4b`) End-to-End GPU Benchmark
+
+Executed on **Kaggle `2 × Tesla T4 (15.6 GB)`** (`transformers 5.25.1`, `torch.bfloat16`, `max_new_tokens=512`, `temperature=0.0`) via [`examples/kaggle_live_8b_benchmark.ipynb`](examples/kaggle_live_8b_benchmark.ipynb):
+
+> **Precision Finding:** Running Gemma 4 / CellGemma in `torch.float16` on T4 overflows logits to `NaN` (generating `<pad>` tokens only). Switching to `torch.bfloat16` resolved this completely (`HFTransformersBackend` now warns automatically on CUDA `float16` or all-`<pad>` outputs).
+
+* **Tahoe A549 Live 8B Inference (`315.3s` for 4 prompts):**
+  * **`Panobinostat`:** Generated `+HSPA5 +HSP90B1 +PDIA4 +CALR +SAT1 ... +H1-0` / `-PDE4D -SMAD3 ...`; ULM `Chromatin_Apoptosis` **`score = +16.32 (padj = 3.26e-59)`**, `MAPK_Motility` **`score = -8.78 (padj = 1.83e-18)`**.
+  * **`Trametinib`:** Generated `+AKR1C2 +ROBO1 +PTPRJ ... +TXNRD1` / `-STC1 ... -ARHGAP26 -ITGA2`; ULM `MAPK_Motility` **`score = -15.84 (padj = 6.97e-56)`**, `Chromatin_Apoptosis` `score = +1.00 (padj = 0.316, non-significant)`.
+* **Adamson2016 (K562 Perturb-seq) Cross-Assay Live 8B Benchmark (`485.9s` for 6 CRISPRi perturbations, `is_truncated=True` at 512 tokens):**
+  * Zero-shot transfer using the pretrained `k562` (Replogle) decoder improved Pearson $\Delta$ over the `k562` mean-shift baseline on **4 / 6** perturbations (`ZNF326_pDS262`: `-0.0420 → +0.0801`, `EP300_pDS268`: `-0.1200 → -0.0702`, `BHLHE40_pDS258`: `+0.0311 → +0.0685`, `CREB1_pDS269`: `-0.0738 → -0.0566`).
+  * Running `calibrate_decoder()` 3-fold CV with only 4 training perturbations per fold (`lr=5e-3`, `30 epochs`) yielded `mean_shift_pearson_delta = 0.3658` vs. `calibrated_pearson_delta = 0.2997` (Fold 0 improved `0.3414 → 0.3461`, while Fold 1 overfit `0.3331 → 0.1471`), demonstrating that perturbation-grouped CV faithfully catches small-$N$ cross-assay overfitting rather than masking it.
 
 ---
 
