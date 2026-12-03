@@ -8,10 +8,6 @@
 
 A `Scanpy` / `scverse`-compatible Python toolkit bridging single-cell `AnnData` (`.h5ad`) datasets with Google DeepMind's [`google/cellgemma-e4b`](https://huggingface.co/google/cellgemma-e4b) foundation model, featuring leakage-free Stage 2 `ExpressionDecoder` calibration and downstream pathway analysis.
 
-<p align="center">
-  <img src="assets/demo_workflow.gif" alt="anndata-cellgemma end-to-end workflow" width="820">
-</p>
-
 ---
 
 ## Why `anndata-cellgemma`?

@@ -1,4 +1,4 @@
-"""Generate publication figures and animated workflow GIF for README documentation."""
+"""Generate publication figures for README documentation."""
 
 from __future__ import annotations
 
@@ -14,7 +14,6 @@ import anndata as ad
 import matplotlib
 import matplotlib.pyplot as plt
 import numpy as np
-from PIL import Image
 
 matplotlib.use("Agg")
 
@@ -262,87 +261,12 @@ def make_fig2(cal_res) -> Path:
     return out
 
 
-def make_demo_gif(t_pred: ad.AnnData, cal_res) -> Path:
-    """Create a 4-frame animated walkthrough GIF summarizing the end-to-end pipeline."""
-    frames: list[Image.Image] = []
-    frame_specs = [
-        (
-            "Step 1 / 4 · AnnData Guardrails & HGNC Alignment",
-            "#1E3A8A",
-            "• Rejects z-scored / negative .X matrices automatically\n"
-            "• Maps Ensembl IDs & mixed case -> 19,881 HGNC symbols\n"
-            "• Pseudobulks raw counts -> library-size norm + log1p\n"
-            "• Verified across Tahoe (19,720), K562 (18,238), PBMC3k (8 clusters)",
-            "prep = cg.prepare_anndata(adata, groupby='cell_type', counts_layer='counts')",
-        ),
-        (
-            "Step 2 / 4 · Strict Prompt Contract & Pluggable Backends",
-            "#0F766E",
-            "• RDKit canonical SMILES + Morgan-FP Tanimoto OOD check\n"
-            "• Builds Top-1000 Source & Mean Global prediction sentences\n"
-            "• Wraps exact Gemma 4 turn tags (add_special_tokens=False)\n"
-            "• Backends: HFTransformersBackend | VLLMBackend | DryRunBackend",
-            "pred = cg.predict_anndata(states, perts, decoder, backend='vllm://localhost:8000')",
-        ),
-        (
-            "Step 3 / 4 · Stage 2 ExpressionDecoder & LFC Decomposition",
-            "#7C2D12",
-            "• Byte-compatible with all 13 official CellGemma safetensors decoders\n"
-            "• Separates Stage 1 residuals (+GENE/-GENE) from total LFC\n"
-            "• Outputs cellgemma_lfc (ln), cellgemma_log2fc, and lfc_std\n"
-            "• Example (Panobinostat CALR): mean_shift +0.047 + residual +0.084",
-            "df = cg.decompose_mean_vs_residual(pred, obs_id='tahoe__Panobinostat')",
-        ),
-        (
-            "Step 4 / 4 · Pathway Enrichment (BH-FDR) & Custom Calibration",
-            "#4C1D95",
-            f"• Perturbation-split CV Pearson Δ: {cal_res.report.mean_shift_pearson_delta:.2f} (mean-shift) -> {cal_res.report.calibrated_pearson_delta:.2f} (calibrated)\n"
-            f"• Top-20 DEG sign accuracy: {cal_res.report.calibrated_top_deg_sign_acc:.1%}\n"
-            "• ULM / WMean / decoupleR pathway activity with BH-FDR padj\n"
-            "• Exports drop-in Hugging Face 3-file custom decoder checkpoints",
-            "cg.score_pathways(pred, net, layer='cellgemma_lfc', method='ulm')",
-        ),
-    ]
-
-    for title, accent, body, code_line in frame_specs:
-        fig = plt.figure(figsize=(9.2, 4.6), dpi=130)
-        ax = fig.add_axes([0, 0, 1, 1])
-        ax.set_xlim(0, 100)
-        ax.set_ylim(0, 100)
-        ax.axis("off")
-        ax.add_patch(plt.Rectangle((0, 0), 100, 100, color="#F8FAFC"))
-        ax.add_patch(plt.Rectangle((0, 82), 100, 18, color=accent))
-        ax.text(4, 91, "anndata-cellgemma · Scanpy ↔ CellGemma Bridge", color="#E2E8F0", fontsize=10, fontweight="bold", va="center")
-        ax.text(4, 85, title, color="white", fontsize=14, fontweight="bold", va="center")
-        ax.text(5, 56, body, color="#1E293B", fontsize=11.5, va="center", linespacing=1.75)
-        ax.add_patch(plt.Rectangle((4, 10), 92, 16, facecolor="#0F172A", edgecolor="#334155", linewidth=1.2))
-        ax.text(6.5, 18, f">>> {code_line}", color="#38BDF8", fontsize=10.5, family="monospace", va="center")
-
-        fig.canvas.draw()
-        buf = np.asarray(fig.canvas.buffer_rgba())
-        frames.append(Image.fromarray(buf[:, :, :3]))
-        plt.close(fig)
-
-    out_gif = ASSETS_DIR / "demo_workflow.gif"
-    frames[0].save(
-        out_gif,
-        save_all=True,
-        append_images=frames[1:],
-        duration=2200,
-        loop=0,
-        optimize=True,
-    )
-    return out_gif
-
-
 def main() -> None:
     t_pred, k_pred, cal_res = compute_real_outputs()
     f1 = make_fig1(t_pred, k_pred)
     f2 = make_fig2(cal_res)
-    gif = make_demo_gif(t_pred, cal_res)
     print("Generated:", f1, f1.stat().st_size, "bytes")
     print("Generated:", f2, f2.stat().st_size, "bytes")
-    print("Generated:", gif, gif.stat().st_size, "bytes")
 
 
 if __name__ == "__main__":
