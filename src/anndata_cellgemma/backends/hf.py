@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import warnings
 from typing import Any, Sequence
 
 import torch
@@ -61,6 +62,13 @@ class HFTransformersBackend:
 
         self.model_id = model_id
         self.device, self.torch_dtype = _select_device_and_dtype(device, torch_dtype)
+        if self.torch_dtype == torch.float16 and self.device == "cuda":
+            warnings.warn(
+                "Using `torch.float16` with Gemma 4 / CellGemma on CUDA can overflow logits to NaN "
+                "(emitting only <pad> tokens). Prefer `torch.bfloat16`.",
+                UserWarning,
+                stacklevel=2,
+            )
         self.device_map = device_map
         self.batch_size = int(batch_size)
         self.max_new_tokens = int(max_new_tokens)
@@ -197,11 +205,21 @@ class HFTransformersBackend:
 
             for row_idx, key in enumerate(batch_keys):
                 gen_ids = outputs[row_idx, prompt_padded_len:]
-                gen_list = [int(t) for t in gen_ids.tolist()]
+                raw_gen_list = [int(t) for t in gen_ids.tolist()]
+                gen_list = list(raw_gen_list)
 
                 # Trim trailing padding from batched generation
                 while gen_list and gen_list[-1] == pad_id and pad_id not in eos_set:
                     gen_list.pop()
+
+                if raw_gen_list and not gen_list:
+                    warnings.warn(
+                        f"All {len(raw_gen_list)} generated tokens for key={key!r} were <pad> "
+                        f"(token_id={pad_id}). This typically indicates float16 logit overflow; "
+                        "use `torch.bfloat16`.",
+                        UserWarning,
+                        stacklevel=2,
+                    )
 
                 has_stop = any(tok in eos_set for tok in gen_list)
                 is_truncated = (not has_stop) and (len(gen_list) >= self.max_new_tokens)
@@ -219,6 +237,7 @@ class HFTransformersBackend:
                             "key": key,
                             "model_id": self.model_id,
                             "prompt_tokens": prompt_padded_len,
+                            "raw_generated_tokens": len(raw_gen_list),
                             "generated_tokens": len(gen_list),
                         },
                     )

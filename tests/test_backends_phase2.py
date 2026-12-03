@@ -143,6 +143,26 @@ def test_hf_backend_contract_and_truncation_detection():
         backend.generate_batch(["bad free-form prompt"])
 
 
+def test_hf_backend_warns_on_float16_and_all_pad_overflow():
+    class _AllPadModel:
+        device = torch.device("cpu")
+
+        def generate(self, **kwargs):
+            input_ids = kwargs["input_ids"]
+            return torch.cat([input_ids, torch.zeros((input_ids.shape[0], 4), dtype=torch.long)], dim=1)
+
+    with pytest.warns(UserWarning, match="torch.float16"):
+        HFTransformersBackend(device="cuda", torch_dtype=torch.float16, model=_AllPadModel(), tokenizer=_DummyTokenizer())
+
+    pad_backend = HFTransformersBackend(
+        device="cpu", max_new_tokens=4, temperature=0.0, model=_AllPadModel(), tokenizer=_DummyTokenizer()
+    )
+    with pytest.warns(UserWarning, match="were <pad>"):
+        outs = pad_backend.generate_batch([_sample_formatted_prompt("OverflowTest")])
+    assert outs[0].metadata["raw_generated_tokens"] == 4
+    assert outs[0].metadata["generated_tokens"] == 0
+
+
 def test_vllm_backend_against_live_mock_http_server_and_anndata_e2e():
     received_payloads: list[dict[str, Any]] = []
     received_auth: list[str | None] = []
