@@ -1,0 +1,49 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "anndata-cellgemma"
+version = "0.1.0"
+description = "Scanpy/AnnData bridge and Stage 2 ExpressionDecoder toolkit for Google DeepMind's CellGemma."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.10"
+dependencies = [
+    "anndata>=0.10",
+    "huggingface_hub>=0.23",
+    "numpy>=1.24",
+    "pandas>=2.0",
+    "rdkit>=2023.9",
+    "safetensors>=0.4",
+    "scipy>=1.10",
+    "torch>=2.1",
+]
+
+[project.optional-dependencies]
+transformers = [
+    "transformers>=4.45",
+    "accelerate>=0.30",
+]
+downstream = [
+    "scanpy>=1.10",
+    "decoupler>=1.6",
+]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.6",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+anndata_cellgemma = ["data/*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
