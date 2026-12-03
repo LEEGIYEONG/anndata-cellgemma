@@ -171,6 +171,24 @@ def _run_wmean_pure(
     )
 
 
+def _bh_fdr(pvals_df: pd.DataFrame) -> pd.DataFrame:
+    """Compute Benjamini-Hochberg FDR adjusted p-values per observation row."""
+    arr = pvals_df.to_numpy(dtype=np.float64)
+    out = np.empty_like(arr)
+    for row_idx in range(arr.shape[0]):
+        row = arr[row_idx]
+        if hasattr(stats, "false_discovery_control"):
+            out[row_idx] = stats.false_discovery_control(row, method="bh")
+        else:
+            m = row.size
+            order = np.argsort(row)
+            ranked = row[order]
+            adj = ranked * m / np.arange(1, m + 1)
+            adj = np.minimum.accumulate(adj[::-1])[::-1]
+            out[row_idx, order] = np.clip(adj, 0.0, 1.0)
+    return pd.DataFrame(out, index=pvals_df.index, columns=pvals_df.columns)
+
+
 def score_pathways(
     pred_adata: ad.AnnData,
     net: pd.DataFrame | Mapping[str, Sequence[str]],
@@ -183,8 +201,8 @@ def score_pathways(
     """Score biological pathway or TF activity on CellGemma-predicted expression shifts.
 
     Defaults to `layer='cellgemma_lfc'` (Stage 2 total predicted LFC) to avoid
-    distorting enrichment with Stage 1 mean-shift residuals. Results are written to
-    `pred_adata.obsm[f'pathway_{method}_score']` and `pred_adata.obsm[f'pathway_{method}_pval']`.
+    distorting enrichment with Stage 1 mean-shift residuals. Writes scores, raw p-values,
+    and Benjamini-Hochberg FDR adjusted p-values (`pathway_<method>_padj`) to `.obsm`.
     """
     if layer == "cellgemma_residual_rank":
         warnings.warn(
@@ -203,6 +221,7 @@ def score_pathways(
 
     scores_df: pd.DataFrame | None = None
     pvals_df: pd.DataFrame | None = None
+    padj_df: pd.DataFrame | None = None
     engine_used = "built-in"
 
     if use_decoupler:
@@ -218,7 +237,10 @@ def score_pathways(
             if mt_ns is not None and hasattr(mt_ns, method_low):
                 getattr(mt_ns, method_low)(data=tmp, net=norm_net, tmin=min_n)
                 scores_df = tmp.obsm[f"score_{method_low}"]
-                pvals_df = tmp.obsm[f"padj_{method_low}"] if f"padj_{method_low}" in tmp.obsm else tmp.obsm.get(f"pval_{method_low}")
+                pvals_df = tmp.obsm.get(f"pval_{method_low}")
+                padj_df = tmp.obsm.get(f"padj_{method_low}")
+                if pvals_df is None and padj_df is not None:
+                    pvals_df = padj_df
                 engine_used = "decoupler"
         except Exception:
             scores_df = None
@@ -235,12 +257,17 @@ def score_pathways(
         else:
             raise ValueError(f"Unsupported built-in pathway method {method!r}; use 'ulm' or 'wmean'.")
 
+    if padj_df is None:
+        padj_df = _bh_fdr(pvals_df)
+
     pred_adata.obsm[f"pathway_{method_low}_score"] = scores_df
     pred_adata.obsm[f"pathway_{method_low}_pval"] = pvals_df
+    pred_adata.obsm[f"pathway_{method_low}_padj"] = padj_df
     pred_adata.uns["cellgemma_pathway_meta"] = {
         "layer": layer,
         "method": method_low,
         "min_n": min_n,
+        "fdr_method": "benjamini_hochberg",
         "engine": engine_used,
         "n_pathways": int(scores_df.shape[1]),
     }
@@ -257,16 +284,19 @@ def top_pathways(
     method_low = method.lower()
     score_key = f"pathway_{method_low}_score"
     pval_key = f"pathway_{method_low}_pval"
+    padj_key = f"pathway_{method_low}_padj"
     if score_key not in pred_adata.obsm:
         raise KeyError(f"{score_key!r} not found in pred_adata.obsm. Run `score_pathways()` first.")
 
     scores: pd.DataFrame = pred_adata.obsm[score_key]
     pvals: pd.DataFrame = pred_adata.obsm[pval_key]
+    padjs: pd.DataFrame = pred_adata.obsm[padj_key] if padj_key in pred_adata.obsm else pvals
 
     rows = []
     for obs_id in scores.index:
         s_row = scores.loc[obs_id]
         p_row = pvals.loc[obs_id]
+        q_row = padjs.loc[obs_id]
         order = np.argsort(-np.abs(s_row.to_numpy()))[:n_top]
         for idx in order:
             pathway = scores.columns[int(idx)]
@@ -276,6 +306,7 @@ def top_pathways(
                     "pathway": pathway,
                     "score": float(s_row[pathway]),
                     "pval": float(p_row[pathway]),
+                    "padj": float(q_row[pathway]),
                 }
             )
     return pd.DataFrame(rows)

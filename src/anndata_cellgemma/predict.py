@@ -123,6 +123,7 @@ def predict_anndata(
                 "perturbation": pert_name,
                 "kind": first_pert.kind,
                 "n_cells": first_state.n_cells,
+                "singleton_group": first_state.n_cells <= 1,
                 "n_bootstraps": len(items),
                 "mean_count_up": float(np.mean([len(it[3].up_genes) for it in items])),
                 "mean_count_down": float(np.mean([len(it[3].down_genes) for it in items])),
@@ -152,13 +153,17 @@ def predict_anndata(
         var=var_df,
     )
     out.layers["cellgemma_pred"] = out.X.copy()
-    out.layers["cellgemma_lfc"] = np.stack(lfc_rows, axis=0).astype(np.float32)
+    lfc_mat = np.stack(lfc_rows, axis=0).astype(np.float32)
+    out.layers["cellgemma_lfc"] = lfc_mat
+    out.layers["cellgemma_log2fc"] = (lfc_mat / np.float32(np.log(2.0))).astype(np.float32)
     out.layers["cellgemma_lfc_std"] = np.stack(lfc_std_rows, axis=0).astype(np.float32)
     out.layers["cellgemma_residual_rank"] = np.stack(rank_rows, axis=0).astype(np.float32)
     out.layers["cellgemma_ctrl"] = np.stack(ctrl_rows, axis=0).astype(np.float32)
     out.layers["cellgemma_baseline"] = np.stack(base_rows, axis=0).astype(np.float32)
     out.uns["cellgemma_meta"] = {
         "backend": getattr(resolved_backend, "name", "unknown"),
+        "lfc_base": "natural_log1p",
+        "log2fc_layer": "cellgemma_log2fc",
         "aggregate_bootstraps": aggregate_bootstraps,
         "research_disclaimer": RESEARCH_DISCLAIMER,
         "records": meta_records,

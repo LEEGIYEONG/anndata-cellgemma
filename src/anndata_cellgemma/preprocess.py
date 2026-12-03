@@ -42,7 +42,8 @@ def validate_counts_matrix(X: np.ndarray | sparse.spmatrix, *, allow_float_log1p
         )
     if not allow_float_log1p and np.issubdtype(data.dtype, np.floating):
         # Heuristic check: raw counts stored as float still satisfy x == floor(x)
-        sample = data[: min(10000, data.size)]
+        flat = np.asarray(data).ravel()
+        sample = flat[: min(10000, flat.size)]
         if np.any(np.abs(sample - np.floor(sample)) > 1e-4) and float(sample.max()) < 25.0:
             raise ValueError(
                 "Expression matrix contains non-integer floats with small max (<25), "
@@ -76,10 +77,14 @@ def _extract_matrix_and_genes(
     if symbol_col is not None:
         if symbol_col not in var_df.columns:
             raise KeyError(f"Column {symbol_col!r} not found in var DataFrame.")
-        ens_map = {
-            str(idx).upper(): str(sym)
-            for idx, sym in zip(var_df.index, var_df[symbol_col])
-        }
+        ens_map = {}
+        for idx, sym in zip(var_df.index, var_df[symbol_col]):
+            if sym is None or (isinstance(sym, float) and np.isnan(sym)):
+                continue
+            sym_str = str(sym).strip()
+            if not sym_str or sym_str.upper() in ("NAN", "NONE", "NA"):
+                continue
+            ens_map[str(idx).upper()] = sym_str
     return X, var_names, ens_map
 
 

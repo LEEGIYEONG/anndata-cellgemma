@@ -8,6 +8,10 @@
 
 A `Scanpy` / `scverse`-compatible Python toolkit bridging single-cell `AnnData` (`.h5ad`) datasets with Google DeepMind's [`google/cellgemma-e4b`](https://huggingface.co/google/cellgemma-e4b) foundation model, featuring leakage-free Stage 2 `ExpressionDecoder` calibration and downstream pathway analysis.
 
+<p align="center">
+  <img src="assets/demo_workflow.gif" alt="anndata-cellgemma end-to-end workflow" width="820">
+</p>
+
 ---
 
 ## Why `anndata-cellgemma`?
@@ -54,9 +58,25 @@ flowchart LR
   * Byte-compatible with all 13 official `google/cellgemma-e4b/decoders/<dataset>/` checkpoints (`input_dim=12`, `hidden_dims=[32, 32, 32]`, `12,100` bytes `safetensors`).
   * `calibrate_decoder()`: Strict **perturbation-grouped K-fold CV** (never random cell splits) with fold-isolated `mean_delta_global` estimation, reporting held-out **Pearson $\Delta$** and MSE against the mean-shift baseline and exporting drop-in 3-file checkpoints (`save_decoder_to_dir`).
 * **`scverse` / `decoupleR` Downstream Analysis (`downstream`)**
-  * Pathway & TF activity scoring (`score_pathways`) defaulting to `cellgemma_lfc` (using `decoupler` when installed, or built-in exact ULM / WMean + `.gmt` loader).
+  * Pathway & TF activity scoring (`score_pathways`) defaulting to `cellgemma_lfc` (using `decoupler` when installed, or built-in exact ULM / WMean + `.gmt` loader) with **Benjamini-Hochberg FDR (`pathway_<method>_padj`)** multiple-testing correction.
   * `decompose_mean_vs_residual()` decomposing gene-level `total_lfc = mean_shift + residual`.
   * `embed_predictions()` for `Scanpy` PCA/UMAP (with pure NumPy SVD PCA fallback).
+
+---
+
+## Visual Benchmarks & Validation
+
+All figures below are generated reproducibly from the package via `python scripts/generate_figures.py`:
+
+### 1. Mean-Shift vs. Drug-Specific Residual & Pathway Enrichment (`BH-FDR`)
+
+![Mean-Shift vs Residual Decomposition and Pathway ULM Heatmap](assets/fig1_mean_vs_residual.png)
+
+### 2. Leakage-Free Stage 2 Calibration (`Perturbation-Grouped CV`)
+
+![Custom Stage 2 ExpressionDecoder Calibration Benchmark](assets/fig2_calibration_benchmark.png)
+
+* **Multi-`.h5ad` Stress-Tested:** Verified on real `google/cellgemma-e4b` `tahoe` (`10 × 19,720`) and `k562` (`10 × 18,238`) controls, real 10x Genomics `pbmc3k.h5ad` (`2,638` cells across 8 immune clusters using live `load_decoder_from_hf("parse")`), and adversarial `.h5ad` files (z-scored `.X` decoys, Ensembl `.version` IDs, `NaN` symbols, duplicate genes, and singleton groups).
 
 ---
 
@@ -187,12 +207,13 @@ pred = predict_anndata(states, perts, decoder, backend=backend)
 | Location | Contents |
 | :--- | :--- |
 | `pred.X` / `.layers["cellgemma_pred"]` | Stage 2 reconstructed post-perturbation expression (`log1p` space) |
-| `.layers["cellgemma_lfc"]` | Total predicted Log-Fold Change relative to control (`pred - ctrl`) |
-| `.layers["cellgemma_lfc_std"]` | Bootstrap standard deviation across resamples (`n_bootstrap > 1`) |
+| `.layers["cellgemma_lfc"]` | Total predicted Log-Fold Change relative to control (`pred - ctrl`, natural `log1p` delta) |
+| `.layers["cellgemma_log2fc"]` | Base-2 Log-Fold Change (`cellgemma_lfc / ln(2)`) for standard wet-lab comparisons |
+| `.layers["cellgemma_lfc_std"]` | Bootstrap standard deviation across resamples (`n_bootstrap > 1`; `obs["singleton_group"]` flags `n_cells <= 1`) |
 | `.layers["cellgemma_residual_rank"]` | Signed Stage 1 residual rank score (`+1/(r+1)` / `-1/(r+1)`) |
 | `.layers["cellgemma_ctrl"]`, `.layers["cellgemma_baseline"]` | Aligned control & mean-shift baseline vectors |
-| `.obsm["pathway_<method>_score"]`, `_pval` | `decoupleR` or built-in ULM/WMean pathway scores and p-values |
-| `.uns["cellgemma_meta"]` | Reproducibility metadata, vocabulary coverage, OOD flags, disclaimer |
+| `.obsm["pathway_<method>_score"]`, `_pval`, `_padj` | `decoupleR` or built-in ULM/WMean pathway scores, raw p-values, and BH-FDR adjusted p-values |
+| `.uns["cellgemma_meta"]` | Reproducibility metadata, `lfc_base`, vocabulary coverage, OOD flags, disclaimer |
 
 ---
 

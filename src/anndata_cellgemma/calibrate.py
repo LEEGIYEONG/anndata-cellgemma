@@ -27,6 +27,8 @@ class FoldMetrics:
     n_val_samples: int
     mean_shift_pearson_delta: float
     calibrated_pearson_delta: float
+    calibrated_spearman_delta: float
+    calibrated_top_deg_sign_acc: float
     delta_improvement: float
     mean_shift_mse: float
     calibrated_mse: float
@@ -40,6 +42,8 @@ class CalibrationReport:
     n_folds: int
     mean_shift_pearson_delta: float
     calibrated_pearson_delta: float
+    calibrated_spearman_delta: float
+    calibrated_top_deg_sign_acc: float
     mean_delta_improvement: float
     mean_shift_mse: float
     calibrated_mse: float
@@ -61,6 +65,21 @@ def _safe_pearson_delta(pred_lfc: np.ndarray, obs_lfc: np.ndarray) -> float:
         return 0.0
     r, _ = stats.pearsonr(pred_lfc, obs_lfc)
     return float(r) if np.isfinite(r) else 0.0
+
+
+def _safe_spearman_delta(pred_lfc: np.ndarray, obs_lfc: np.ndarray) -> float:
+    if pred_lfc.size < 2 or np.std(pred_lfc) < 1e-12 or np.std(obs_lfc) < 1e-12:
+        return 0.0
+    r, _ = stats.spearmanr(pred_lfc, obs_lfc)
+    return float(r) if np.isfinite(r) else 0.0
+
+
+def _top_deg_sign_accuracy(pred_lfc: np.ndarray, obs_lfc: np.ndarray, top_k: int = 20) -> float:
+    k = min(int(top_k), obs_lfc.size)
+    if k == 0:
+        return 0.0
+    idx = np.argsort(-np.abs(obs_lfc))[:k]
+    return float(np.mean(np.sign(pred_lfc[idx]) == np.sign(obs_lfc[idx])))
 
 
 def _compute_group_pert_profiles(
@@ -196,10 +215,15 @@ def _fit_decoder_mlp(
     eff_batch = max(2, min(int(batch_size), n_total))
     for _ in range(epochs):
         perm = torch.randperm(n_total)
-        for start in range(0, n_total, eff_batch):
-            b_idx = perm[start : start + eff_batch]
+        batches: list[torch.Tensor] = [
+            perm[start : start + eff_batch] for start in range(0, n_total, eff_batch)
+        ]
+        # Fold trailing singleton into the previous batch so BatchNorm1d(13) keeps 100% of samples
+        if len(batches) >= 2 and batches[-1].numel() == 1:
+            tail = batches.pop()
+            batches[-1] = torch.cat([batches[-1], tail], dim=0)
+        for b_idx in batches:
             if b_idx.numel() < 2:
-                # Merge singleton tail into previous or skip to satisfy BatchNorm1d(13)
                 continue
             optimizer.zero_grad(set_to_none=True)
             pred = decoder(X_feat[b_idx].to(device), X_base[b_idx].to(device))
@@ -217,10 +241,10 @@ def _evaluate_samples(
     mean_delta_vec: np.ndarray,
     decoder: ExpressionDecoder,
     device: str = "cpu",
-) -> tuple[float, float, float, float]:
-    """Return `(ms_pearson_delta, cal_pearson_delta, ms_mse, cal_mse)`."""
+) -> tuple[float, float, float, float, float, float]:
+    """Return `(ms_pearson_delta, cal_pearson_delta, cal_spearman_delta, sign_acc, ms_mse, cal_mse)`."""
     gene_to_idx = {g: i for i, g in enumerate(genes)}
-    ms_corrs, cal_corrs, ms_mses, cal_mses = [], [], [], []
+    ms_corrs, cal_corrs, cal_spearmans, sign_accs, ms_mses, cal_mses = [], [], [], [], [], []
     decoder.eval()
 
     for grp, pert, ctrl_expr, obs_expr in samples:
@@ -244,12 +268,16 @@ def _evaluate_samples(
 
         ms_corrs.append(_safe_pearson_delta(ms_lfc, obs_lfc))
         cal_corrs.append(_safe_pearson_delta(cal_lfc, obs_lfc))
+        cal_spearmans.append(_safe_spearman_delta(cal_lfc, obs_lfc))
+        sign_accs.append(_top_deg_sign_accuracy(cal_lfc, obs_lfc, top_k=20))
         ms_mses.append(float(np.mean((ms_lfc - obs_lfc) ** 2)))
         cal_mses.append(float(np.mean((cal_lfc - obs_lfc) ** 2)))
 
     return (
         float(np.mean(ms_corrs)),
         float(np.mean(cal_corrs)),
+        float(np.mean(cal_spearmans)),
+        float(np.mean(sign_accs)),
         float(np.mean(ms_mses)),
         float(np.mean(cal_mses)),
     )
@@ -294,7 +322,7 @@ def calibrate_decoder(
         mapped, _ = vocab.map_gene_names([str(v) for v in obs_adata.var_names])
         target_genes = sorted({g for g in mapped if g is not None and g in vocab.genes})
         if not target_genes:
-            target_genes = [vocab.normalize_symbol(str(v)) for v in obs_adata.var_names]
+            target_genes = list(dict.fromkeys(vocab.normalize_symbol(str(v)) for v in obs_adata.var_names))
 
     _, samples = _compute_group_pert_profiles(
         obs_adata,
@@ -375,7 +403,7 @@ def calibrate_decoder(
             seed=seed + f_idx,
             device=device,
         )
-        ms_r, cal_r, ms_mse, cal_mse = _evaluate_samples(
+        ms_r, cal_r, cal_rho, sign_acc, ms_mse, cal_mse = _evaluate_samples(
             val_samples, fold_texts, target_genes, fold_mean_delta, fold_dec, device=device
         )
         fold_metrics.append(
@@ -385,6 +413,8 @@ def calibrate_decoder(
                 n_val_samples=len(val_samples),
                 mean_shift_pearson_delta=round(ms_r, 6),
                 calibrated_pearson_delta=round(cal_r, 6),
+                calibrated_spearman_delta=round(cal_rho, 6),
+                calibrated_top_deg_sign_acc=round(sign_acc, 6),
                 delta_improvement=round(cal_r - ms_r, 6),
                 mean_shift_mse=round(ms_mse, 6),
                 calibrated_mse=round(cal_mse, 6),
@@ -413,6 +443,8 @@ def calibrate_decoder(
         n_folds=eff_folds,
         mean_shift_pearson_delta=round(float(np.mean([f.mean_shift_pearson_delta for f in fold_metrics])), 6),
         calibrated_pearson_delta=round(float(np.mean([f.calibrated_pearson_delta for f in fold_metrics])), 6),
+        calibrated_spearman_delta=round(float(np.mean([f.calibrated_spearman_delta for f in fold_metrics])), 6),
+        calibrated_top_deg_sign_acc=round(float(np.mean([f.calibrated_top_deg_sign_acc for f in fold_metrics])), 6),
         mean_delta_improvement=round(float(np.mean([f.delta_improvement for f in fold_metrics])), 6),
         mean_shift_mse=round(float(np.mean([f.mean_shift_mse for f in fold_metrics])), 6),
         calibrated_mse=round(float(np.mean([f.calibrated_mse for f in fold_metrics])), 6),
