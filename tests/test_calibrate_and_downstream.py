@@ -25,54 +25,11 @@ from anndata_cellgemma import (
 )
 
 
-def _build_synthetic_perturbation_anndata(n_genes: int = 80) -> tuple[ad.AnnData, dict[tuple[str, str], str]]:
-    rng = np.random.default_rng(7)
-    genes = [f"GENE{i:03d}" for i in range(n_genes)]
-    groups = ["A549", "K562"]
-    perts = [f"DRUG_{k}" for k in range(6)]
-
-    # Shared dataset-wide mean-shift across perturbations
-    true_mean_shift = np.zeros(n_genes, dtype=np.float32)
-    true_mean_shift[:10] = 0.5
-    true_mean_shift[10:20] = -0.3
-
-    rows = []
-    obs_meta = []
-    stage1_outputs: dict[tuple[str, str], str] = {}
-
-    for grp in groups:
-        base_ctrl = rng.uniform(1.0, 4.0, size=n_genes).astype(np.float32)
-        for rep in range(4):
-            noise = rng.normal(0.0, 0.03, size=n_genes).astype(np.float32)
-            rows.append(np.maximum(0.0, base_ctrl + noise))
-            obs_meta.append({"cell_type": grp, "perturbation": "DMSO"})
-
-        for p_idx, pert in enumerate(perts):
-            up_idx = list(range(20 + p_idx * 4, 20 + p_idx * 4 + 4))
-            dn_idx = list(range(50 + p_idx * 3, 50 + p_idx * 3 + 3))
-            residual = np.zeros(n_genes, dtype=np.float32)
-            for rank, g_i in enumerate(up_idx):
-                residual[g_i] = 1.8 - 0.3 * rank
-            for rank, g_i in enumerate(dn_idx):
-                residual[g_i] = -(0.9 - 0.2 * rank)
-
-            stage1_outputs[(grp, pert)] = " ".join(
-                [f"+{genes[i]}" for i in up_idx] + [f"-{genes[i]}" for i in dn_idx]
-            )
-            for rep in range(3):
-                noise = rng.normal(0.0, 0.03, size=n_genes).astype(np.float32)
-                post = np.maximum(0.0, base_ctrl + true_mean_shift + residual + noise)
-                rows.append(post)
-                obs_meta.append({"cell_type": grp, "perturbation": pert})
-
-    obs_df = pd.DataFrame(obs_meta, index=[f"cell_{i}" for i in range(len(rows))])
-    var_df = pd.DataFrame(index=pd.Index(genes, name="gene_symbol"))
-    adata = ad.AnnData(X=np.stack(rows, axis=0).astype(np.float32), obs=obs_df, var=var_df)
-    return adata, stage1_outputs
-
-
-def test_calibrate_decoder_perturbation_cv_and_save_roundtrip(tmp_path: Path):
-    obs_adata, stage1_map = _build_synthetic_perturbation_anndata()
+def test_calibrate_decoder_perturbation_cv_and_save_roundtrip(
+    tmp_path: Path,
+    synthetic_perturbation_data: tuple[ad.AnnData, dict[tuple[str, str], str]],
+):
+    obs_adata, stage1_map = synthetic_perturbation_data
     res = calibrate_decoder(
         obs_adata,
         condition_col="perturbation",
@@ -106,8 +63,10 @@ def test_calibrate_decoder_perturbation_cv_and_save_roundtrip(tmp_path: Path):
     assert len(loaded_md) == len(res.genes)
 
 
-def test_calibrate_decoder_requires_at_least_two_perturbations():
-    obs_adata, stage1_map = _build_synthetic_perturbation_anndata()
+def test_calibrate_decoder_requires_at_least_two_perturbations(
+    synthetic_perturbation_data: tuple[ad.AnnData, dict[tuple[str, str], str]],
+):
+    obs_adata, stage1_map = synthetic_perturbation_data
     single_pert = obs_adata[obs_adata.obs["perturbation"].isin(["DMSO", "DRUG_0"])].copy()
     with pytest.raises(ValueError, match="at least 2 distinct"):
         calibrate_decoder(
@@ -119,8 +78,11 @@ def test_calibrate_decoder_requires_at_least_two_perturbations():
         )
 
 
-def test_downstream_pathway_scoring_gmt_decomposition_and_embedding(tmp_path: Path):
-    obs_adata, stage1_map = _build_synthetic_perturbation_anndata(n_genes=80)
+def test_downstream_pathway_scoring_gmt_decomposition_and_embedding(
+    tmp_path: Path,
+    synthetic_perturbation_data: tuple[ad.AnnData, dict[tuple[str, str], str]],
+):
+    obs_adata, stage1_map = synthetic_perturbation_data
     ctrl_only = obs_adata[obs_adata.obs["perturbation"] == "DMSO"].copy()
     cal = calibrate_decoder(
         obs_adata,

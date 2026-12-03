@@ -14,6 +14,7 @@ import anndata as ad
 import matplotlib
 import matplotlib.pyplot as plt
 import numpy as np
+import pandas as pd
 
 matplotlib.use("Agg")
 
@@ -27,10 +28,45 @@ from anndata_cellgemma import (
     prepare_anndata,
     score_pathways,
 )
-from tests.test_calibrate_and_downstream import _build_synthetic_perturbation_anndata
 
 ASSETS_DIR = REPO_ROOT / "assets"
 ASSETS_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def _build_calibration_cohort(n_genes: int = 80) -> tuple[ad.AnnData, dict[tuple[str, str], str]]:
+    rng = np.random.default_rng(7)
+    genes = [f"GENE{i:03d}" for i in range(n_genes)]
+    groups = ["A549", "K562"]
+    perts = [f"DRUG_{k}" for k in range(6)]
+    true_mean_shift = np.zeros(n_genes, dtype=np.float32)
+    true_mean_shift[:10] = 0.5
+    true_mean_shift[10:20] = -0.3
+
+    rows, obs_meta = [], []
+    stage1_outputs: dict[tuple[str, str], str] = {}
+    for grp in groups:
+        base_ctrl = rng.uniform(1.0, 4.0, size=n_genes).astype(np.float32)
+        for _ in range(4):
+            rows.append(np.maximum(0.0, base_ctrl + rng.normal(0.0, 0.03, size=n_genes).astype(np.float32)))
+            obs_meta.append({"cell_type": grp, "perturbation": "DMSO"})
+        for p_idx, pert in enumerate(perts):
+            up_idx = list(range(20 + p_idx * 4, 20 + p_idx * 4 + 4))
+            dn_idx = list(range(50 + p_idx * 3, 50 + p_idx * 3 + 3))
+            residual = np.zeros(n_genes, dtype=np.float32)
+            for rank, g_i in enumerate(up_idx):
+                residual[g_i] = 1.8 - 0.3 * rank
+            for rank, g_i in enumerate(dn_idx):
+                residual[g_i] = -(0.9 - 0.2 * rank)
+            stage1_outputs[(grp, pert)] = " ".join([f"+{genes[i]}" for i in up_idx] + [f"-{genes[i]}" for i in dn_idx])
+            for _ in range(3):
+                post = np.maximum(0.0, base_ctrl + true_mean_shift + residual + rng.normal(0.0, 0.03, size=n_genes).astype(np.float32))
+                rows.append(post)
+                obs_meta.append({"cell_type": grp, "perturbation": pert})
+    return ad.AnnData(
+        X=np.stack(rows, axis=0).astype(np.float32),
+        obs=pd.DataFrame(obs_meta, index=[f"cell_{i}" for i in range(len(rows))]),
+        var=pd.DataFrame(index=pd.Index(genes, name="gene_symbol")),
+    ), stage1_outputs
 
 plt.rcParams.update(
     {
@@ -111,7 +147,7 @@ def compute_real_outputs():
     score_pathways(t_pred, pathways, layer="cellgemma_lfc", method="ulm", min_n=5, use_decoupler=False)
     score_pathways(k_pred, pathways, layer="cellgemma_lfc", method="ulm", min_n=5, use_decoupler=False)
 
-    obs_adata, stage1_map = _build_synthetic_perturbation_anndata(n_genes=80)
+    obs_adata, stage1_map = _build_calibration_cohort(n_genes=80)
     cal_res = calibrate_decoder(
         obs_adata,
         condition_col="perturbation",

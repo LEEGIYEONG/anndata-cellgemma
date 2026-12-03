@@ -105,11 +105,11 @@ def test_adversarial_messy_h5ad_zscore_trap_ensembl_nan_singleton():
     assert pred.uns["cellgemma_meta"]["lfc_base"] == "natural_log1p"
 
 
-def test_pathway_bh_fdr_and_calibration_spearman_metrics():
+def test_pathway_bh_fdr_and_calibration_spearman_metrics(
+    synthetic_perturbation_data: tuple[ad.AnnData, dict[tuple[str, str], str]],
+):
     # Verify BH-FDR adjustment is stored and >= raw p-values across multiple pathways
-    from tests.test_calibrate_and_downstream import _build_synthetic_perturbation_anndata
-
-    obs_adata, stage1_map = _build_synthetic_perturbation_anndata(n_genes=80)
+    obs_adata, stage1_map = synthetic_perturbation_data
     cal = calibrate_decoder(
         obs_adata,
         condition_col="perturbation",

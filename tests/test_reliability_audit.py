@@ -25,7 +25,6 @@ from anndata_cellgemma import (
     prepare_anndata,
     score_pathways,
 )
-from tests.test_calibrate_and_downstream import _build_synthetic_perturbation_anndata
 
 
 def test_decoder_singularity_and_gradient_stability():
@@ -48,8 +47,12 @@ def test_decoder_singularity_and_gradient_stability():
     assert torch.all(torch.isfinite(ctrl.grad))
 
 
-def test_calibrate_decoder_backend_path_and_zero_fold_leakage():
-    obs_adata, stage1_map = _build_synthetic_perturbation_anndata(n_genes=80)
+def test_calibrate_decoder_backend_path_and_zero_fold_leakage(
+    synthetic_perturbation_data: tuple[ad.AnnData, dict[tuple[str, str], str]],
+):
+    obs_adata, stage1_map = synthetic_perturbation_data
+    obs_adata = obs_adata.copy()
+    stage1_map = dict(stage1_map)
     # Inject massive spike on GENE079 ONLY for DRUG_5 (silent in DRUG_0..DRUG_4)
     spike_mask = obs_adata.obs["perturbation"] == "DRUG_5"
     obs_adata.X[spike_mask.to_numpy(), 79] += 12.0
@@ -87,9 +90,11 @@ def test_calibrate_decoder_backend_path_and_zero_fold_leakage():
     assert spike_fold.mean_shift_mse > max(f.mean_shift_mse for f in other_folds) + 0.5
 
 
-def test_calibrate_decoder_noisy_stage1_and_rank_ablation():
+def test_calibrate_decoder_noisy_stage1_and_rank_ablation(
+    synthetic_perturbation_data: tuple[ad.AnnData, dict[tuple[str, str], str]],
+):
     """Verify calibration holds under noisy/dropped Stage 1 tokens and uses rank signal."""
-    obs_adata, clean_map = _build_synthetic_perturbation_anndata(n_genes=80)
+    obs_adata, clean_map = synthetic_perturbation_data
     rng = np.random.default_rng(123)
     genes = list(obs_adata.var_names)
 
