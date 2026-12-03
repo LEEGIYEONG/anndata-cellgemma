@@ -25,14 +25,24 @@ class MoleculeCheckResult:
     is_ood: bool | None
 
 
-def canonicalize_smiles(smiles: str, max_atoms: int = 200) -> str:
+def canonicalize_smiles(
+    smiles: str,
+    max_atoms: int = 200,
+    *,
+    desalt: bool = False,
+) -> str:
     """Validate and canonicalize a SMILES string via RDKit (preserving stereochemistry)."""
     cleaned = smiles.strip()
     if not cleaned or not SMILES_ALLOW_RE.match(cleaned):
         raise ValueError(f"Invalid characters or length in SMILES string: {smiles!r}")
     mol = Chem.MolFromSmiles(cleaned)
-    if mol is None or mol.GetNumAtoms() == 0 or mol.GetNumAtoms() > max_atoms:
+    if mol is None or mol.GetNumAtoms() == 0:
         raise ValueError(f"Could not parse valid molecule from SMILES: {smiles!r}")
+    if desalt and "." in cleaned:
+        frags = Chem.GetMolFrags(mol, asMols=True, sanitizeFrags=True)
+        mol = max(frags, key=lambda m: m.GetNumHeavyAtoms())
+    if mol.GetNumAtoms() == 0 or mol.GetNumAtoms() > max_atoms:
+        raise ValueError(f"Molecule atom count out of range (1..{max_atoms}): {smiles!r}")
     return Chem.MolToSmiles(mol, canonical=True, isomericSmiles=True)
 
 

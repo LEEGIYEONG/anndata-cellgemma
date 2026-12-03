@@ -76,7 +76,17 @@ All figures below are generated reproducibly from the package via `python script
 
 ![Custom Stage 2 ExpressionDecoder Calibration Benchmark](assets/fig2_calibration_benchmark.png)
 
-* **Multi-`.h5ad` Stress-Tested:** Verified on real `google/cellgemma-e4b` `tahoe` (`10 × 19,720`) and `k562` (`10 × 18,238`) controls, real 10x Genomics `pbmc3k.h5ad` (`2,638` cells across 8 immune clusters using live `load_decoder_from_hf("parse")`), and adversarial `.h5ad` files (z-scored `.X` decoys, Ensembl `.version` IDs, `NaN` symbols, duplicate genes, and singleton groups).
+* **Multi-`.h5ad` Stress-Tested:** Verified on real `google/cellgemma-e4b` `tahoe` (`10 × 19,720`) and `k562` (`10 × 18,238`) controls, real 10x Genomics `pbmc3k.h5ad` (`2,638` cells across 8 immune clusters using live `load_decoder_from_hf("parse")`), real published Perturb-seq / CROP-seq cohorts (`Adamson2016`, `Datlinger2017`), and adversarial `.h5ad` files (z-scored `.X` decoys, Ensembl `.version` IDs, `NaN` symbols, duplicate genes, and singleton groups).
+
+| Public `.h5ad` Cohort | Shape (`cells × genes`) | Decoder Matched | HGNC Vocab Cov. | Decoder Cov. | Observed Result (`DryRun` / Oracle Stage 1) |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| `tahoe_controls_10cells.h5ad` | `10 × 19,720` | `tahoe` | 0.992 | 1.000 | Reconstructed `cellgemma_lfc` + ULM `padj < 1e-3` |
+| `k562_controls_10cells.h5ad` | `10 × 18,238` | `k562` | 0.917 | 1.000 | Reconstructed `MYC_KD` / `DNMT1_KD` pathways |
+| `pbmc3k.h5ad` (10x PBMC) | `2,638 × 1,838` (`.raw`) | `parse` (HF) | 0.561 | 0.608 | Rejected z-scored `.X`; 8 clusters × 3 bootstraps |
+| `Adamson2016` (K562 Perturb-seq) | `5,768 × 35,635` (raw) | `k562` | 0.891 | 0.903 | 3-fold CV Pearson $\Delta$: `0.366 → 0.529` (97.5% sign acc.) |
+| `Datlinger2017` (Jurkat CROP-seq) | `5,905 × 36,722` (raw) | `jurkat` (HF) | 0.787 | 0.804 | 6 replicates × 2 bootstraps → `(6, 18,238)` in 3.5s |
+
+> **Transparency Note:** Offline benchmark tests validate preprocessing, decoder reconstruction, calibration, and pathway scoring using `DryRunBackend` / oracle residual tokens rather than live 8B Stage 1 GPU inference.
 
 ---
 

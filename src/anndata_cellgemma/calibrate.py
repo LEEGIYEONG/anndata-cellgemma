@@ -75,10 +75,12 @@ def _safe_spearman_delta(pred_lfc: np.ndarray, obs_lfc: np.ndarray) -> float:
 
 
 def _top_deg_sign_accuracy(pred_lfc: np.ndarray, obs_lfc: np.ndarray, top_k: int = 20) -> float:
-    k = min(int(top_k), obs_lfc.size)
-    if k == 0:
+    nonzero_mask = np.abs(obs_lfc) > 1e-6
+    if not np.any(nonzero_mask):
         return 0.0
-    idx = np.argsort(-np.abs(obs_lfc))[:k]
+    nz_indices = np.flatnonzero(nonzero_mask)
+    order = nz_indices[np.argsort(-np.abs(obs_lfc[nz_indices]))]
+    idx = order[: min(int(top_k), order.size)]
     return float(np.mean(np.sign(pred_lfc[idx]) == np.sign(obs_lfc[idx])))
 
 

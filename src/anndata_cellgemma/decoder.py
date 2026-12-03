@@ -68,6 +68,12 @@ class ExpressionDecoder(nn.Module):
         ctrl = control_expression.view(-1, 1)
         x = self.mlp(torch.cat([features, ctrl], dim=1))
         ctrl_safe = ctrl - torch.where(x >= 0, eps, -eps)
+        # Guard exact singularity when ctrl == eps and x == 0.0 (avoids 0/0 -> NaN in torch.where)
+        ctrl_safe = torch.where(
+            torch.abs(ctrl_safe) < 1e-12,
+            torch.full_like(ctrl_safe, 1e-12),
+            ctrl_safe,
+        )
         exp_term = (x / ctrl_safe).clamp(max=self.max_exp_arg)
         neg_delta = ctrl_safe * (torch.exp(exp_term) - 1.0)
         return torch.where(x > 0, x, neg_delta) + eps
